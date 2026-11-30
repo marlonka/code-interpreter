@@ -66,6 +66,29 @@ contain generated files and queue/session metadata.
 
 ## Update
 
+### LibreChat companion images
+
+`compose.librechat.yml` records the compatible Meilisearch and Nginx images used
+by the sibling LibreChat deployment. Merge it after that installation's local
+override so image digests can be reviewed without committing local credentials.
+Database major versions, application builds, authentication, and networks stay
+in the existing installation configuration.
+
+From this directory, validate the merged configuration with:
+
+```powershell
+$chat = '../LibreChat'
+docker compose -p librechat --project-directory $chat -f "$chat/docker-compose.yml" -f "$chat/docker-compose.override.yml" -f compose.librechat.yml config --quiet
+```
+
+Before applying a newer Meilisearch release, stop its writers, back up the index,
+and test `--upgrade-db` on a separate copy. Create the new version's data directory
+from a fresh stopped copy before changing the mount. Keep the previous directory
+and image archive for recovery. After those steps, apply the two existing services
+with the same file arguments followed by `up -d --no-deps meilisearch client`.
+
+### CodeAPI
+
 1. Back up `.env` in both repositories and the two named volumes.
 2. Fetch upstream tags and review the latest stable release against the pinned revision.
 3. Rebase the local hardening onto that release tag; keep the artifact-egress patch until it

@@ -1,0 +1,8 @@
+# Merge after LibreChat's base compose and local override; paths use its project directory.
+services:
+    meilisearch:
+        image: getmeili/meilisearch:v1.59.0@sha256:159db8c7967f7443f7f4b73fe0382e31cbdc27727641d9867d246c71685ad0e5
+        volumes:
+            - ./meili_data_v1.59.0:/meili_data
+    client:
+        image: nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae

@@ -50,6 +50,60 @@ const request = {
   maxOutputBytes: 64,
 };
 
+test('Linux dispatch runs an oversized SRT launcher with its working directory and Unicode intact', {
+  skip: process.platform !== 'linux',
+}, async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'byom-launch-args-')));
+  const identity = await stat(root, { bigint: true });
+  const { manager } = fakeManager();
+  const script = '#'.padEnd(16_383, 'x') + '🚀'.repeat(34_000) +
+    '\nset -eu\ntest "$#" -eq 0\ntest "$0" = /bin/bash\nprintf "%s\\n" "🚀"\npwd';
+  assert.ok(Buffer.byteLength(script) > 128 * 1024);
+  manager.wrapWithSandboxArgv = async () => ({
+    argv: ['/bin/bash', '-c', script],
+    env: { PATH: process.env.PATH },
+  });
+  const sandbox = new NativeSrtWorkspaceCommandSandbox({
+    workspaceRoot: root,
+    workspaceIdentity: { path: root, dev: String(identity.dev), ino: String(identity.ino) },
+    manager,
+  });
+  t.after(async () => {
+    await sandbox.close();
+    await rm(root, { recursive: true });
+  });
+  const result = await sandbox.execute({ ...request, maxOutputBytes: 1024 });
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.equal(result.stdout, `🚀\n${root}\n`);
+});
+
+test('a command the kernel kills returns an ordinary signalled result, not an aborted execution', {
+  skip: process.platform !== 'linux',
+}, async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'byom-killed-command-')));
+  const identity = await stat(root, { bigint: true });
+  const { manager } = fakeManager();
+  // The OOM killer delivers SIGKILL to the command, never to the sandbox's own controller.
+  manager.wrapWithSandboxArgv = async () => ({
+    argv: ['/bin/bash', '-c', 'printf partial; kill -KILL $$'],
+    env: { PATH: process.env.PATH },
+  });
+  const sandbox = new NativeSrtWorkspaceCommandSandbox({
+    workspaceRoot: root,
+    workspaceIdentity: { path: root, dev: String(identity.dev), ino: String(identity.ino) },
+    manager,
+  });
+  t.after(async () => {
+    await sandbox.close();
+    await rm(root, { recursive: true });
+  });
+  const result = await sandbox.execute({ ...request, maxOutputBytes: 1024 });
+  assert.equal(result.exitCode, null);
+  assert.equal(result.signal, 'SIGKILL');
+  assert.equal(result.timedOut, false);
+  assert.equal(result.stdout, 'partial');
+});
+
 function fakeManager(
   options: {
     dependencyErrors?: string[];

@@ -14,8 +14,11 @@ import { BridgeStoreError } from '../bridge/store';
 import { checkServiceShutDown } from '../lifecycle';
 import {
   isWorkspaceToolRequest,
+  isWorkspaceLifecycleOperation,
   isBridgeWorkspaceImportFileRequest,
+  readBridgeCommandFailure,
   BRIDGE_WORKSPACE_COMMAND_DEFAULT_TIMEOUT_MS,
+  BRIDGE_WORKSPACE_COMMAND_SETTLEMENT_RESERVE_MS,
   BRIDGE_WORKSPACE_IMPORT_FILE_TIMEOUT_MS,
 } from '../../../packages/code/src/protocol';
 import {
@@ -91,6 +94,7 @@ export function createWorkspaceToolsRouter(options: WorkspaceToolsRouterOptions)
     }
     if (
       !isWorkspaceToolRequest(req.body) ||
+      (!durable && isWorkspaceLifecycleOperation(req.body.operation)) ||
       (req.body.operation === 'import_file' && !isBridgeWorkspaceImportFileRequest(req.body))
     ) {
       outcome.errorCode = 'INVALID_WORKSPACE_TOOL_REQUEST';
@@ -144,7 +148,7 @@ export function createWorkspaceToolsRouter(options: WorkspaceToolsRouterOptions)
       ) }
       : principalRequest;
     let executionBudgetMs = Math.min(options.timeoutMs ?? 30_000, 30_000);
-    if (request.operation === 'execute_command') executionBudgetMs = request.timeoutMs! + 5_000;
+    if (request.operation === 'execute_command') executionBudgetMs = request.timeoutMs! + BRIDGE_WORKSPACE_COMMAND_SETTLEMENT_RESERVE_MS;
     if (request.operation === 'import_file') {
       executionBudgetMs = Math.min(
         options.timeoutMs ?? BRIDGE_WORKSPACE_IMPORT_FILE_TIMEOUT_MS,
@@ -206,7 +210,13 @@ export function createWorkspaceToolsRouter(options: WorkspaceToolsRouterOptions)
       try {
         const prepare = prepareImport;
         const status = await options.requests.submit({
-          owner: principal, requestId: req.header('X-LibreChat-Workspace-Request-Id') ?? '',
+          owner: {
+            tenantId: principal.tenantId,
+            userId: principal.userId,
+            // Legacy auth context can default to a JWT source without proving it.
+            principalSource: req.codeApiPrincipal?.principalSource,
+          },
+          requestId: req.header('X-LibreChat-Workspace-Request-Id') ?? '',
           workerId: selection.workerId,
           requireTenantBinding: selection.explicit && (options.dynamicWorkers || selection.workerId !== options.configuredWorkerId),
           request, queueWaitMs: queueBudgetMs, executionTimeoutMs: executionBudgetMs,
@@ -290,9 +300,12 @@ export function createWorkspaceToolsRouter(options: WorkspaceToolsRouterOptions)
         if (settlement.errorCode === 'WRITE_LIMIT_EXCEEDED') status = 413;
         if (settlement.errorCode === 'WRITE_UNAVAILABLE') status = 503;
         if (settlement.errorCode === 'EDIT_CONFLICT') status = 409;
+        const commandFailure = readBridgeCommandFailure(settlement.commandFailure);
+        outcome.commandFailure = commandFailure;
         res.status(status).json({
           error: settlement.error,
           code: settlement.errorCode ?? 'WORKSPACE_TOOL_REJECTED',
+          ...(commandFailure !== undefined ? { commandFailure } : {}),
         });
         return;
       }

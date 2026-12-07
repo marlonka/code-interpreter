@@ -17,16 +17,16 @@ Production-style local deployment for the LibreChat checkout at
 -   Random internal, Redis, MinIO, egress, JWT, and execution-manifest secrets.
 -   Stateless sessions and bounded CPU, memory, time, output, and concurrency.
 
-Installed upstream release: `v1.11.0` (`c7bf37d6977dffcccc687e29c0b1514036c24e63`).
+Installed upstream release: `v1.28.0` (`c2f659ce5e8e2dd63fc115e6993bacb1f1250268`).
 
 The local patch in `service/src/sandbox-egress.ts` enables the narrowly scoped
 gateway channel for ordinary hardened executions. Release v1.10.4 grants the
 file upload route but omits this manifest flag, causing generated artifacts to
-be discarded with `artifact_delivery_failed`. The local patch remains required on v1.11.0.
+be discarded with `artifact_delivery_failed`. The local patch remains required on v1.28.0.
 
 Release v1.10.5 supplies the guest entrypoint default for `SANDBOX_PIPE_ADDON`.
 
-The KVM runner uses the official v1.11.0 image, pinned by commit and digest in
+The KVM runner uses the official v1.28.0 image, pinned by commit and digest in
 `compose.hardened.yml`. Service images retain the local artifact-egress fix.
 The packaged runtimes are Python 3.14.4, Node.js 24.22.1, and Bun 1.4.4.
 Redis is pinned to 7.4.12 on the existing persistent volume.
@@ -68,7 +68,7 @@ contain generated files and queue/session metadata.
 
 ### LibreChat companion images
 
-`compose.librechat.yml` records the compatible Meilisearch and Nginx images used
+`compose.librechat.yml` records the compatible MongoDB, Meilisearch and Nginx images used
 by the sibling LibreChat deployment. Merge it after that installation's local
 override so image digests can be reviewed without committing local credentials.
 Database major versions, application builds, authentication, and networks stay

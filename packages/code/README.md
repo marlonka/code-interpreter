@@ -17,6 +17,32 @@ container/NsJail profile. The worker connects outbound to Code API,
 long-polls for assignments, sends them to the local runtime, and returns fenced
 results. The VM does not need an inbound public port.
 
+## Internal host file root admission
+
+Trusted in-process callers may pass `admitRoot` to `LocalWorkspaceTools.create`.
+Every registered root then needs a supplied identity (canonical path, device,
+and inode) that matches the directory and can be opened by the host file tools.
+The policy receives a frozen copy of that verified identity. Registration
+awaits an explicit `true` and rechecks the path and identity after the policy
+returns. Missing or invalid identity, denial, or a policy error fails creation
+with `REGISTRATION_INVALID` (`Invalid workspace registration`); policy details
+are not forwarded. Omitting the policy preserves existing registration behavior.
+
+The linked-worktree and conversation-instance factories accept the same check as
+`admitFileRoot` on a source. It runs on the resolved worktree when its host file
+executor is constructed. Cached registrations (including failures) are reused
+until rebuilt; this is not a live policy or revocation check. Checkout delegates
+keep their own registration, including source instruction reads. Worktree
+provisioning, setup, and credential routing are not gated by this hook. Native
+commands require their own admission: linked-worktree commands use a separate
+factory. Conversation commands await file registration, but their setup can run
+before it.
+
+This hook does not change CLI options, configuration, or capabilities. The root
+identity check does not verify mount topology. Callers whose policy depends on
+mount topology must keep it stable or pin it independently for the lifetime of
+the registration; this hook is not an isolation boundary for changing mounts.
+
 ## Inspect local projects
 
 Before registering a directory containing several checkouts, inspect its Git
@@ -951,7 +977,11 @@ worktree. Sibling lanes run concurrently up to the negotiated slot count. A
 lane and its checkout never run at the same time: requests without a
 `worktree`, including `git worktree add` or `remove` run at the root, wait for
 every lane beneath the checkout, and a waiting root request holds back newer
-lanes so it cannot be starved.
+lanes so it cannot be starved. For immediate removal on Linux, run the
+standalone `git worktree remove .worktrees/<name>` from the checkout root.
+Git checks the worktree in the sandbox. If Git removes the checkout but hits a
+read-only metadata mount, the worker finishes removing the verified leftover
+files while holding the lane reservation.
 
 Before admission the worker verifies, without running Git, that the directory
 is a real linked worktree of that checkout: no symlinks on the path, a `.git`

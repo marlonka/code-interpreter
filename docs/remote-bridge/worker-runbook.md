@@ -384,8 +384,13 @@ ExecStart=/usr/local/bin/librechat-code run \
   --allow-workspace-commands
 Restart=always
 RestartSec=5s
-TimeoutStopSec=35s
-KillMode=control-group
+# Only the worker receives SIGTERM, so it can drain; anything left gets SIGKILL at the timeout.
+KillMode=mixed
+# Must exceed the drain: at least 335 s (workspace tools), longer for a runtime or
+# programmatic job, which runs to JOB_TIMEOUT + 30 s. Use JOB_TIMEOUT + 60 s if served.
+TimeoutStopSec=360s
+# A command the kernel kills for memory fails on its own instead of stopping the worker.
+OOMPolicy=continue
 UMask=0077
 LimitNOFILE=65536
 
@@ -403,6 +408,42 @@ sudo systemctl enable --now librechat-code.service
 ```
 
 `systemctl restart` alone does not load a changed unit definition.
+
+#### Stopping without quarantine
+
+The first SIGTERM or SIGINT drains the worker: it stops leasing, lets leased
+work finish and settle, and exits. An idle worker exits at once. A second signal,
+or the end of the drain without the work settling, aborts the rest as before,
+which quarantines any workspace mutation still running. The drain waits at least
+335 s, and longer while a leased assignment's own deadline is later: a workspace
+tool reaches at most 335 s, and a runtime or programmatic job reaches Code
+API's `JOB_TIMEOUT` plus 30 s. `TimeoutStopSec` must exceed the longest of these:
+`360s` covers workspace-tool workers, and a worker that serves runtime jobs needs
+`JOB_TIMEOUT` + 60 s. To stop at once during a drain, send the second signal to
+the worker alone:
+
+```bash
+sudo systemctl kill --kill-whom=main --signal=SIGTERM librechat-code.service
+```
+
+The worker also raises the OOM score of the commands it spawns, so the kernel
+kills a runaway command before the worker. With `OOMPolicy=continue` that
+command fails as an ordinary result, and its workspace stays usable.
+
+An existing unit keeps `TimeoutStopSec=35s`, `KillMode=control-group` and the
+default `OOMPolicy=stop` until it is changed. Install
+[`librechat-code-drain.conf`](librechat-code-drain.conf) as a drop-in; it takes
+effect after a reload, without a restart:
+
+```bash
+sudo install -D -m 0644 librechat-code-drain.conf \
+  /etc/systemd/system/librechat-code.service.d/drain.conf
+sudo systemctl daemon-reload
+systemctl show librechat-code.service -p KillMode -p TimeoutStopUSec -p OOMPolicy
+```
+
+A container runtime needs the same budget: set the stop grace period, such as
+Compose `stop_grace_period: 6m`, above the same drain budget.
 
 ## 11. Run under launchd on macOS
 
@@ -566,17 +607,25 @@ To keep every worktree, add `--no-worktree-retirement` (or
     correlate its `assignmentId` with the bridge request. Updated workers emit
     one JSON record for a rejected command or programmatic assignment, with
     `stage`, `reason`, workspace/worker/incarnation IDs, mutation uncertainty,
-    quarantine requirement, and an allowlisted `osCode` when available. Stages
-    distinguish allocation, sandbox startup, programmatic prerequisites,
-    credential resolution, command wrapping, dispatch, executor transport, and
-    cleanup. For example, `sandbox_startup` with `osCode: ENOSPC` points to
-    storage; `credential_resolution` identifies credential setup rather than
-    command execution. Missing errno does not rule out either cause.
-    Commands, arguments, paths, credentials, output, and free-form exception
-    messages are excluded from these records. Diagnostics stay worker-local;
-    the bridge response and quarantine/retry behavior are unchanged. A worker
-    package update is required; a Code API restart alone does not enable this.
-    These records cover assignment failures, not failures before worker startup.
+    quarantine requirement, and, when available, an allowlisted errno
+    `osCode`, a known Node.js `nodeCode` and a built-in `errorName`.
+    Stages distinguish allocation, sandbox startup, programmatic
+    prerequisites, credential resolution, command wrapping, dispatch, executor
+    transport, and cleanup. For example, `sandbox_startup` with
+    `osCode: ENOSPC` points to storage; `credential_resolution` identifies
+    credential setup rather than command execution. Missing errno does not rule
+    out either cause. Commands, arguments, paths, credentials, output, and
+    free-form exception messages are excluded from these records.
+    Updated workers also settle the same `stage`, `reason`, `osCode`,
+    `nodeCode` and `errorName` as `commandFailure` on the rejected settlement,
+    so the cause is visible without the worker journal: an updated Code API
+    returns it as `commandFailure` beside `code` in the workspace tool error
+    (`error.commandFailure` for durable requests) and logs it as
+    `codeapi.command_failure.*` on the failed `Durable workspace admission
+    transition`. Older workers omit it, older Code API replicas ignore it, and
+    an invalid value is dropped rather than refused. Quarantine and retry
+    behavior are unchanged. These records cover assignment failures, not
+    failures before worker startup.
 -   **Every `import_file` returns `403 IMPORT_SOURCE_UNAUTHORIZED`, or uploads
     fail with `UPLOAD_SESSION_UNKNOWN`:** Code API and its file server are on
     different Redis instances. See

@@ -589,7 +589,10 @@ describe('paired bridge HTTP API', () => {
         'preview_edit',
         'edit_file',
         'execute_command',
+        'create_worktree',
+        'remove_worktree',
       ],
+      supportedWorktreeOwnerScope: true,
       supportedWorkspaceWriteFileModes: ['replace', 'create'],
       supportedWorkspaceEditFileModes: ['single', 'batch'],
       supportedWorkspaceEditFileFeatures: [
@@ -598,7 +601,7 @@ describe('paired bridge HTTP API', () => {
         'replace_all',
       ],
       supportedWorkspaceListFileFeatures: ['after_path'],
-      supportedWorkspaceToolErrorCodes: ['NOT_FOUND'],
+      supportedWorkspaceToolErrorCodes: ['NOT_FOUND', 'WORKSPACE_INTERRUPTED'],
     });
 
     const crossDeploymentRevoke = await fetch(

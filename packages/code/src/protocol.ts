@@ -19,6 +19,8 @@ export const BRIDGE_WORKSPACE_LIST_MAX_RESULTS = 500;
 export const BRIDGE_WORKSPACE_COMMAND_MAX_BYTES = 32 * 1024;
 export const BRIDGE_WORKSPACE_COMMAND_DEFAULT_TIMEOUT_MS = 30_000;
 export const BRIDGE_WORKSPACE_COMMAND_MAX_TIMEOUT_MS = 5 * 60_000;
+/** Reserve within the assignment budget for native process cleanup and result settlement. */
+export const BRIDGE_WORKSPACE_COMMAND_SETTLEMENT_RESERVE_MS = 5_000;
 export const BRIDGE_WORKSPACE_COMMAND_DEFAULT_OUTPUT_BYTES = 256 * 1024;
 export const BRIDGE_WORKSPACE_COMMAND_MAX_OUTPUT_BYTES = 1024 * 1024;
 export const BRIDGE_WORKSPACE_COMMAND_SIGNAL_MAX_LENGTH = 32;
@@ -332,7 +334,16 @@ export type BridgeWorkspaceToolOperation =
   | 'preview_edit'
   | 'edit_file'
   | 'execute_command'
-  | 'import_file';
+  | 'import_file'
+  | WorkspaceLifecycleOperation;
+
+export type WorkspaceLifecycleOperation = 'create_worktree' | 'remove_worktree';
+
+export function isWorkspaceLifecycleOperation(
+  operation: unknown,
+): operation is WorkspaceLifecycleOperation {
+  return operation === 'create_worktree' || operation === 'remove_worktree';
+}
 
 /** Operations that may change workspace contents and therefore arm the durable mutation guard. */
 export function isWorkspaceMutationOperation(
@@ -342,7 +353,8 @@ export function isWorkspaceMutationOperation(
     operation === 'write_file' ||
     operation === 'edit_file' ||
     operation === 'execute_command' ||
-    operation === 'import_file'
+    operation === 'import_file' ||
+    isWorkspaceLifecycleOperation(operation)
   );
 }
 
@@ -442,6 +454,8 @@ export interface BridgeWorkspaceToolCapabilities {
   protocolVersion: BridgeProtocolVersion;
   operations: BridgeWorkspaceToolOperation[];
   workspaces: BridgeWorkspaceDescriptor[];
+  /** Opt in to receiving authenticated owner scope on explicit creation leases. */
+  worktreeOwnerScope?: true;
   /** Omitted by legacy workers, which only accept replacement writes. */
   writeFileModes?: WorkspaceWriteFileMode[];
   /** Omitted by legacy workers, which only accept single exact replacements. */
@@ -760,6 +774,31 @@ export interface WorkspaceImportFileResult {
   sha256: string;
 }
 
+interface WorkspaceLifecycleTarget {
+  protocolVersion: BridgeProtocolVersion;
+  workspaceId: string;
+  worktree: string;
+  workspaceInstanceId?: never;
+}
+
+export interface WorkspaceCreateWorktreeRequest extends WorkspaceLifecycleTarget {
+  operation: 'create_worktree';
+  /** Full Git object ID. Resolve named refs before submitting the operation. */
+  commit: string;
+}
+
+export interface WorkspaceRemoveWorktreeRequest extends WorkspaceLifecycleTarget {
+  operation: 'remove_worktree';
+}
+
+export type WorkspaceLifecycleResult =
+  | (WorkspaceLifecycleTarget & { operation: 'create_worktree'; commit: string })
+  | (WorkspaceLifecycleTarget & { operation: 'remove_worktree' });
+
+const WORKSPACE_REMOVE_WORKTREE_KEYS = new Set(['protocolVersion', 'operation', 'workspaceId', 'worktree']);
+const WORKSPACE_CREATE_WORKTREE_KEYS = new Set([...WORKSPACE_REMOVE_WORKTREE_KEYS, 'commit']);
+const GIT_FULL_OBJECT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+
 export type WorkspaceToolRequest =
   | WorkspaceReadFileRequest
   | WorkspaceSearchTextRequest
@@ -768,7 +807,9 @@ export type WorkspaceToolRequest =
   | WorkspacePreviewEditRequest
   | WorkspaceEditFileRequest
   | WorkspaceExecuteCommandRequest
-  | WorkspaceImportFileRequest;
+  | WorkspaceImportFileRequest
+  | WorkspaceCreateWorktreeRequest
+  | WorkspaceRemoveWorktreeRequest;
 export type WorkspaceToolResult =
   | WorkspaceReadFileResult
   | WorkspaceSearchTextResult
@@ -777,7 +818,8 @@ export type WorkspaceToolResult =
   | WorkspacePreviewEditResult
   | WorkspaceEditFileResult
   | WorkspaceExecuteCommandResult
-  | WorkspaceImportFileResult;
+  | WorkspaceImportFileResult
+  | WorkspaceLifecycleResult;
 
 const WORKSPACE_READ_REQUEST_KEYS = new Set([
   'instructionSha256',
@@ -954,6 +996,8 @@ const WORKSPACE_COMMAND_RESULT_KEYS = new Set([
 const WORKSPACE_SEARCH_MATCH_KEYS = new Set(['path', 'line', 'column', 'text']);
 
 export interface BridgeWorkerCapabilities {
+  /** Opt in to negotiating the dark checkpoint lease ticket, not worktree ownership. */
+  checkpointLeaseTicketV1?: true;
   /** Opt-in protocol: maximum concurrently leased independent workspace roots. */
   workspaceLeaseSlots?: number;
   statefulWorkspace: boolean;
@@ -983,6 +1027,9 @@ export interface BridgeWorkerRegistrationResponse {
   leaseTtlMs: number;
   /** Operations this Code API can dispatch after the worker advertises them. */
   supportedWorkspaceToolOperations?: BridgeWorkspaceToolOperation[];
+  /** This bridge can bind a durable creation lease to its authenticated caller. */
+  supportedWorktreeOwnerScope?: true;
+  supportedCheckpointLeaseTicketV1?: true;
   /** Write modes this Code API can safely route to a capability-aware worker. */
   supportedWorkspaceWriteFileModes?: WorkspaceWriteFileMode[];
   /** Edit modes this Code API can safely route to a capability-aware worker. */
@@ -1108,11 +1155,17 @@ export interface BridgeAssignment<TBody = object> {
   expiresAt: string;
   /** Server-calculated execution budget at lease time; avoids VM clock skew. */
   remainingMs?: number;
+  /** Reserved time before lease expiry for command cleanup and settlement. */
+  commandSettlementReserveMs?: number;
   runtimeSessionId?: string;
   executionKind?: 'sandbox' | 'workspace_tool' | 'workspace_programmatic';
   /** Selected workspace for workspace-scoped programmatic execution. */
   workspaceId?: string;
   request: BridgeSandboxRequest<TBody> | WorkspaceToolRequest;
+  /** Bridge-derived principal scope for explicit creation, never caller request data. */
+  worktreeOwnerScope?: string;
+  /** Advisory only. The surrounding lease supplies the assignment, generation, incarnation and slot. */
+  checkpointLeaseTicket?: { version: 1; epoch: string };
 }
 
 export interface BridgeLeaseResponse<TBody = object> {
@@ -1139,6 +1192,11 @@ export interface BridgeRejectedSettlement {
   status: 'rejected';
   error: string;
   errorCode?: WorkspaceToolErrorCode;
+  /**
+   * Why a `COMMAND_UNAVAILABLE` command could not run. Older workers omit it, and a Code API
+   * drops a value `readBridgeCommandFailure` does not accept rather than refusing the settlement.
+   */
+  commandFailure?: BridgeCommandFailure;
 }
 
 export type WorkspaceToolErrorCode =
@@ -1158,7 +1216,8 @@ export type WorkspaceToolErrorCode =
   | 'SEARCH_UNAVAILABLE'
   | 'COMMAND_TIMEOUT'
   | 'COMMAND_UNAVAILABLE'
-  | 'COMMAND_DISABLED';
+  | 'COMMAND_DISABLED'
+  | 'WORKSPACE_INTERRUPTED';
 
 const WORKSPACE_TOOL_ERROR_CODES = new Set<WorkspaceToolErrorCode>([
   'INVALID_PATH',
@@ -1178,6 +1237,7 @@ const WORKSPACE_TOOL_ERROR_CODES = new Set<WorkspaceToolErrorCode>([
   'COMMAND_TIMEOUT',
   'COMMAND_UNAVAILABLE',
   'COMMAND_DISABLED',
+  'WORKSPACE_INTERRUPTED',
 ]);
 
 /**
@@ -1187,7 +1247,7 @@ const WORKSPACE_TOOL_ERROR_CODES = new Set<WorkspaceToolErrorCode>([
  */
 export const WORKSPACE_TOOL_ERROR_CODE_FALLBACKS: Readonly<
   Partial<Record<WorkspaceToolErrorCode, WorkspaceToolErrorCode>>
-> = { NOT_FOUND: 'INVALID_PATH' };
+> = { NOT_FOUND: 'INVALID_PATH', WORKSPACE_INTERRUPTED: 'EXECUTION_ABORTED' };
 
 export function isWorkspaceToolErrorCode(
   value: unknown,
@@ -1196,6 +1256,145 @@ export function isWorkspaceToolErrorCode(
     typeof value === 'string' &&
     WORKSPACE_TOOL_ERROR_CODES.has(value as WorkspaceToolErrorCode)
   );
+}
+
+const BRIDGE_COMMAND_FAILURE_STAGES = [
+  'allocation',
+  'sandbox_startup',
+  'programmatic_preflight',
+  'credential_resolution',
+  'command_wrapping',
+  'dispatch',
+  'executor_transport',
+  'cleanup',
+] as const;
+export type BridgeCommandFailureStage = (typeof BRIDGE_COMMAND_FAILURE_STAGES)[number];
+
+const BRIDGE_COMMAND_FAILURE_REASONS = [
+  'workspace_busy',
+  'capacity_exhausted',
+  'allocation_failed',
+  'startup_failed',
+  'prerequisite_failed',
+  'credential_failed',
+  'wrapping_failed',
+  'executor_rejected',
+  'executor_unavailable',
+  'executor_lost',
+  'send_failed',
+  'rpc_timeout',
+  'cleanup_failed',
+] as const;
+export type BridgeCommandFailureReason = (typeof BRIDGE_COMMAND_FAILURE_REASONS)[number];
+
+const commandFailureStages = new Set<string>(BRIDGE_COMMAND_FAILURE_STAGES);
+const commandFailureReasons = new Set<string>(BRIDGE_COMMAND_FAILURE_REASONS);
+const commandFailureOsCodes = new Set([
+  'E2BIG',
+  'EACCES',
+  'EAGAIN',
+  'EBADF',
+  'EBUSY',
+  'ECHILD',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EDQUOT',
+  'EIO',
+  'EMFILE',
+  'ENFILE',
+  'ENOBUFS',
+  'ENOENT',
+  'ENOEXEC',
+  'ENOMEM',
+  'ENOSPC',
+  'EPERM',
+  'EPIPE',
+  'EROFS',
+  'ESRCH',
+  'ETIMEDOUT',
+]);
+const commandFailureNodeCodes = new Set([
+  'ERR_CHILD_PROCESS_IPC_REQUIRED',
+  'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+  'ERR_IPC_CHANNEL_CLOSED',
+  'ERR_IPC_DISCONNECTED',
+  'ERR_MISSING_ARGS',
+  'ERR_INVALID_ARG_TYPE',
+  'ERR_INVALID_ARG_VALUE',
+  'ERR_OUT_OF_RANGE',
+  'ERR_STREAM_DESTROYED',
+  'ERR_STREAM_PREMATURE_CLOSE',
+  'ERR_SYSTEM_ERROR',
+]);
+const commandFailureErrorNames = new Set([
+  'Error',
+  'AggregateError',
+  'EvalError',
+  'RangeError',
+  'ReferenceError',
+  'SyntaxError',
+  'TypeError',
+  'URIError',
+  'SystemError',
+  'AbortError',
+  'TimeoutError',
+]);
+
+/**
+ * Why a worker could not run a command. Every field is a fixed classification or an allowlisted
+ * identifier, so it never carries a path, command text, environment value, credential or
+ * free-form error message.
+ */
+export interface BridgeCommandFailure {
+  stage: BridgeCommandFailureStage;
+  reason: BridgeCommandFailureReason;
+  /** The underlying errno code, such as `EAGAIN` or `ENOSPC`. */
+  osCode?: string;
+  /** The underlying Node.js error code, such as `ERR_IPC_CHANNEL_CLOSED`. */
+  nodeCode?: string;
+  /** The underlying error's class name, such as `TypeError`. */
+  errorName?: string;
+}
+
+function ownDataValue(value: object, key: string): unknown {
+  return Object.getOwnPropertyDescriptor(value, key)?.value;
+}
+
+/**
+ * Rebuild a command failure from untrusted input, keeping only allowlisted values. Unknown
+ * optional fields are dropped one by one; an unknown stage or reason drops the whole value.
+ * Never throws and never invokes getters, so a bad diagnostic cannot replace the failure it
+ * describes.
+ */
+export function readBridgeCommandFailure(
+  value: unknown,
+): BridgeCommandFailure | undefined {
+  if (value == null || typeof value !== 'object') return undefined;
+  try {
+    if (Array.isArray(value)) return undefined;
+    const stage = ownDataValue(value, 'stage');
+    const reason = ownDataValue(value, 'reason');
+    if (
+      typeof stage !== 'string' ||
+      typeof reason !== 'string' ||
+      !commandFailureStages.has(stage) ||
+      !commandFailureReasons.has(reason)
+    ) {
+      return undefined;
+    }
+    const osCode = ownDataValue(value, 'osCode');
+    const nodeCode = ownDataValue(value, 'nodeCode');
+    const errorName = ownDataValue(value, 'errorName');
+    return {
+      stage: stage as BridgeCommandFailureStage,
+      reason: reason as BridgeCommandFailureReason,
+      ...(typeof osCode === 'string' && commandFailureOsCodes.has(osCode) ? { osCode } : {}),
+      ...(typeof nodeCode === 'string' && commandFailureNodeCodes.has(nodeCode) ? { nodeCode } : {}),
+      ...(typeof errorName === 'string' && commandFailureErrorNames.has(errorName) ? { errorName } : {}),
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 export type BridgeSettlement<TResult = object> =
@@ -1650,6 +1849,16 @@ export function isWorkspaceToolRequest(
   ) {
     return false;
   }
+  if (request.operation === 'create_worktree') {
+    return hasOnlyKeys(request, WORKSPACE_CREATE_WORKTREE_KEYS) &&
+      isValidLinkedWorktreeName(request.worktree) &&
+      typeof request.commit === 'string' &&
+      GIT_FULL_OBJECT_ID.test(request.commit);
+  }
+  if (request.operation === 'remove_worktree') {
+    return hasOnlyKeys(request, WORKSPACE_REMOVE_WORKTREE_KEYS) &&
+      isValidLinkedWorktreeName(request.worktree);
+  }
   if (request.operation === 'read_file') {
     if (request.instructionSha256 !== undefined) {
       return hasOnlyKeys(request, WORKSPACE_READ_REQUEST_KEYS) &&
@@ -1804,6 +2013,14 @@ export function isWorkspaceToolResult(
     return false;
   }
 
+  if (request.operation === 'create_worktree') {
+    return hasOnlyKeys(result, WORKSPACE_CREATE_WORKTREE_KEYS) &&
+      result.worktree === request.worktree && result.commit === request.commit;
+  }
+  if (request.operation === 'remove_worktree') {
+    return hasOnlyKeys(result, WORKSPACE_REMOVE_WORKTREE_KEYS) &&
+      result.worktree === request.worktree;
+  }
   if (request.operation === 'read_file') {
     if (request.instructionSha256 !== undefined) {
       return hasOnlyKeys(result, WORKSPACE_READ_RESULT_KEYS) && result.path === request.path &&
@@ -2036,7 +2253,7 @@ export function isValidBridgeWorkspaceToolCapabilities(
     capabilities.protocolVersion !== BRIDGE_PROTOCOL_VERSION ||
     !Array.isArray(capabilities.operations) ||
     capabilities.operations.length < 1 ||
-    capabilities.operations.length > 8 ||
+    capabilities.operations.length > 10 ||
     !capabilities.operations.every(
             operation =>
         operation === 'read_file' ||
@@ -2046,7 +2263,8 @@ export function isValidBridgeWorkspaceToolCapabilities(
         operation === 'preview_edit' ||
         operation === 'edit_file' ||
         operation === 'execute_command' ||
-        operation === 'import_file',
+        operation === 'import_file' ||
+        isWorkspaceLifecycleOperation(operation),
     ) ||
         new Set(capabilities.operations).size !==
             capabilities.operations.length ||
@@ -2149,6 +2367,14 @@ export function isValidBridgeWorkspaceToolCapabilities(
     return false;
   }
 
+  if (capabilities.worktreeOwnerScope !== undefined && (
+    capabilities.worktreeOwnerScope !== true ||
+    !capabilities.operations.includes('create_worktree') ||
+    !capabilities.workspaces.some((workspace) =>
+      Array.isArray(workspace?.operations) && workspace.operations.includes('create_worktree') &&
+      Array.isArray(workspace.workspaceScopes) && workspace.workspaceScopes.includes('git_linked_worktree'))
+  )) return false;
+
   const workspaceIds = new Set<string>();
     return capabilities.workspaces.every(workspace => {
     if (typeof workspace !== 'object' || workspace === null) return false;
@@ -2199,6 +2425,11 @@ export function isValidBridgeWorkspaceToolCapabilities(
     ) {
       return false;
     }
+    if (
+      Array.isArray(descriptor.operations) &&
+      descriptor.operations.some(isWorkspaceLifecycleOperation) &&
+      descriptor.workspaceScopes === undefined
+    ) return false;
     workspaceIds.add(descriptor.id);
     return true;
   });
@@ -2241,6 +2472,7 @@ export function isValidBridgeWorkerCapabilities(
   if (typeof value !== 'object' || value === null) return false;
   const capabilities = value as Record<string, unknown>;
   return (
+    (capabilities.checkpointLeaseTicketV1 === undefined || capabilities.checkpointLeaseTicketV1 === true) &&
     (capabilities.workspaceLeaseSlots === undefined ||
       (Number.isSafeInteger(capabilities.workspaceLeaseSlots) &&
         Number(capabilities.workspaceLeaseSlots) >= 1 &&

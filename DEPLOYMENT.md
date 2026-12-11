@@ -17,16 +17,16 @@ Production-style local deployment for the LibreChat checkout at
 -   Random internal, Redis, MinIO, egress, JWT, and execution-manifest secrets.
 -   Stateless sessions and bounded CPU, memory, time, output, and concurrency.
 
-Installed upstream release: `v1.28.0` (`c2f659ce5e8e2dd63fc115e6993bacb1f1250268`).
+Installed upstream release: `v1.28.1` (`f41699b589f77c711c902350a47f6abd048e7c2e`).
 
 The local patch in `service/src/sandbox-egress.ts` enables the narrowly scoped
 gateway channel for ordinary hardened executions. Release v1.10.4 grants the
 file upload route but omits this manifest flag, causing generated artifacts to
-be discarded with `artifact_delivery_failed`. The local patch remains required on v1.28.0.
+be discarded with `artifact_delivery_failed`. The local patch remains required on v1.28.1.
 
 Release v1.10.5 supplies the guest entrypoint default for `SANDBOX_PIPE_ADDON`.
 
-The KVM runner uses the official v1.28.0 image, pinned by commit and digest in
+The KVM runner uses the official v1.28.1 image, pinned by commit and digest in
 `compose.hardened.yml`. Service images retain the local artifact-egress fix.
 The packaged runtimes are Python 3.14.4, Node.js 24.22.1, and Bun 1.4.4.
 Redis is pinned to 7.4.12 on the existing persistent volume.

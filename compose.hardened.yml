@@ -16,6 +16,7 @@ services:
             CODEAPI_BRIDGE_AUTH_MODE: static
             CODEAPI_BRIDGE_DYNAMIC_WORKERS: 'false'
             CODEAPI_BRIDGE_DETACHED_COMMANDS: 'false'
+            CODEAPI_BRIDGE_COMMAND_RESOURCES: 'false'
             CODEAPI_BRIDGE_TOKEN: ''
             CODEAPI_INTERNAL_SERVICE_TOKEN: ${CODEAPI_INTERNAL_SERVICE_TOKEN:?CODEAPI_INTERNAL_SERVICE_TOKEN is required}
             REDIS_PASSWORD: ${CODEAPI_REDIS_PASSWORD:?CODEAPI_REDIS_PASSWORD is required}
@@ -50,6 +51,7 @@ services:
             CODEAPI_BRIDGE_AUTH_MODE: static
             CODEAPI_BRIDGE_DYNAMIC_WORKERS: 'false'
             CODEAPI_BRIDGE_DETACHED_COMMANDS: 'false'
+            CODEAPI_BRIDGE_COMMAND_RESOURCES: 'false'
             CODEAPI_BRIDGE_TOKEN: ''
             CODEAPI_INTERNAL_SERVICE_TOKEN: ${CODEAPI_INTERNAL_SERVICE_TOKEN:?CODEAPI_INTERNAL_SERVICE_TOKEN is required}
             REDIS_PASSWORD: ${CODEAPI_REDIS_PASSWORD:?CODEAPI_REDIS_PASSWORD is required}
@@ -91,7 +93,7 @@ services:
 
     sandbox-runner:
         build: !reset null
-        image: ghcr.io/librechat-ai/code-interpreter-sandbox-runner:sha-f41699b589f77c711c902350a47f6abd048e7c2e@sha256:556af9d51746395305435cd1c3fd021ea768a15e76d85529172ba70bf8f87c8a
+        image: ghcr.io/librechat-ai/code-interpreter-sandbox-runner:sha-2aa5b939fadb842f8c7008e9a6f875fe8e06b831@sha256:54e28069e83d9dd16e98832e8c1aa7115b2622210d50dd2e41e4d253ac5981ef
         pull_policy: missing
         container_name: codeapi-sandbox
         ports: !reset []

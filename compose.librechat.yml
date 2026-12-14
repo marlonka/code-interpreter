@@ -1,10 +1,21 @@
 # Merge after LibreChat's base compose and local override; paths use its project directory.
 services:
     mongodb:
-        image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
+        image: mongo:8.0.40@sha256:a41c17abd625b1417858c7c316906cf295f219a8d2fa19340b96be04b3233908
     meilisearch:
-        image: getmeili/meilisearch:v1.60.0@sha256:baad19324a589607f2d3782923ebbfecc20c1fd57e09a2491234256d35f269c3
+        image: getmeili/meilisearch:v1.60.1@sha256:886ac790377daf1aa13a837c59591bd763c3d4917c22e098fa86d684dfdba9e3
         volumes:
-            - ./meili_data_v1.60.0:/meili_data
+            - ./meili_data_v1.60.1:/meili_data
     client:
-        image: nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
+        image: nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
+    vectordb:
+        image: pgvector/pgvector:1.0.0-pg15-trixie@sha256:a5d6858530e7969de86f546e075b1abb7fb875d002a7b3053154576ab7811a1a
+        # Preserve the pre-1.0 query defaults while upgrading the extension.
+        command:
+            [
+                'postgres',
+                '-c',
+                'hnsw.iterative_scan=off',
+                '-c',
+                'ivfflat.probes=1',
+            ]

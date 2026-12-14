@@ -17,16 +17,16 @@ Production-style local deployment for the LibreChat checkout at
 -   Random internal, Redis, MinIO, egress, JWT, and execution-manifest secrets.
 -   Stateless sessions and bounded CPU, memory, time, output, and concurrency.
 
-Installed upstream release: `v1.28.1` (`f41699b589f77c711c902350a47f6abd048e7c2e`).
+Installed upstream release: `v1.29.1` (`2aa5b939fadb842f8c7008e9a6f875fe8e06b831`).
 
 The local patch in `service/src/sandbox-egress.ts` enables the narrowly scoped
 gateway channel for ordinary hardened executions. Release v1.10.4 grants the
 file upload route but omits this manifest flag, causing generated artifacts to
-be discarded with `artifact_delivery_failed`. The local patch remains required on v1.28.1.
+be discarded with `artifact_delivery_failed`. The local patch remains required on v1.29.1.
 
 Release v1.10.5 supplies the guest entrypoint default for `SANDBOX_PIPE_ADDON`.
 
-The KVM runner uses the official v1.28.1 image, pinned by commit and digest in
+The KVM runner uses the official v1.29.1 image, pinned by commit and digest in
 `compose.hardened.yml`. Service images retain the local artifact-egress fix.
 The packaged runtimes are Python 3.14.4, Node.js 24.22.1, and Bun 1.4.4.
 Redis is pinned to 7.4.12 on the existing persistent volume.
@@ -68,7 +68,7 @@ contain generated files and queue/session metadata.
 
 ### LibreChat companion images
 
-`compose.librechat.yml` records the compatible MongoDB, Meilisearch and Nginx images used
+`compose.librechat.yml` records the compatible MongoDB, Meilisearch, pgvector/PostgreSQL and Nginx images used
 by the sibling LibreChat deployment. Merge it after that installation's local
 override so image digests can be reviewed without committing local credentials.
 Database major versions, application builds, authentication, and networks stay
@@ -111,3 +111,10 @@ Enabled: `execute_code`, manual `runCode`, generated artifacts.
 
 Deliberately disabled pending separate threat-model and load validation:
 stateful sessions, programmatic tools, and background execution.
+
+The companion overlay keeps PostgreSQL on major version 15. pgvector 1.0.0
+requires `ALTER EXTENSION vector UPDATE` after replacing its image; the overlay
+keeps HNSW iterative scans disabled and IVFFlat probes at 1 to preserve existing
+query defaults. Back up and test the extension update before production cutover.
+The new CodeAPI bridge command-resource reporting stays disabled alongside the
+existing stateless, static-worker deployment policy.

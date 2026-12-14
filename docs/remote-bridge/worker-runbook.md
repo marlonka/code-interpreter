@@ -434,6 +434,14 @@ stalls past the 60 s registration while it reclaims memory no longer quarantines
 the lanes that were running: the worker registers again and re-sends the
 results Code API refused because the registration had expired.
 
+A native executor that stops answering at its command deadline no longer
+quarantines its lane by itself on Linux. The executor is a child subreaper, so
+every process its commands start stays beneath it, even after `setsid` or a
+double fork. The worker stops the executor, kills every live process beneath
+it, and settles the command as an ordinary failure once all of them have exited.
+When it cannot confirm that within 5 s, for example because a process is stuck
+in uninterruptible I/O, and on macOS, the lane is quarantined as before.
+
 An existing unit keeps `TimeoutStopSec=35s`, `KillMode=control-group` and the
 default `OOMPolicy=stop` until it is changed. Install
 [`librechat-code-drain.conf`](librechat-code-drain.conf) as a drop-in; it takes
@@ -583,7 +591,7 @@ after an interrupted <operation> (…) without a restart`).
 Agents that create one linked worktree per task under `<checkout>/.worktrees/`
 leave each one behind with its own dependencies and build output. A worker with
 `--linked-worktree-lanes` retires stale ones automatically: two minutes after
-startup, every six hours, and before managed setup would be deferred for low
+startup, hourly on Linux (every six hours elsewhere), and before managed setup would be deferred for low
 space. Only verified linked worktrees in writable roots that are idle for seven
 days, clean, unlocked, outside any merge or rebase, unquarantined, and whose
 `HEAD` is on a remote-tracking ref or already in the default branch by content
@@ -594,6 +602,12 @@ fetches. Branches are kept; restore one with
 `git worktree add .worktrees/<name> <branch>`. The
 [worker package guide](../../packages/code/README.md#retiring-stale-linked-worktrees)
 lists every condition.
+
+At 85% filesystem usage on Linux, the worker can also reclaim ignored
+dependencies and build output from verified, clean, published worktrees idle
+for at least 24 hours. It reserves the lane during cleanup and keeps its
+checkout and Git history. This can free space before a worktree reaches the
+full retirement age.
 
 Each pass logs `worktree retirement: retired N, kept M (reason counts)`. To see
 why a particular worktree is kept, restart once with

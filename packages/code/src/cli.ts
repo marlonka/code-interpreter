@@ -50,12 +50,15 @@ import {
 import { RuntimeWorkspaceCommandSandbox } from './workspace-runtime.js';
 import { NativeProcessWorkspaceCommandSandbox } from './native-process.js';
 import { NativeWorkspaceCommandPool, detachedCommandsEnabled } from './native-pool.js';
+import { commandResourcesEnabled } from './command-resources.js';
 import { GitWorktreeWorkspaceTools, internalWorkspaceId } from './workspace-instances.js';
 import { LaneGitWorkspaceTools, ownsGitMetadata, ownsLinkedWorktreeMetadata } from './lane-git.js';
 import { LINKED_WORKTREE_DIRECTORY, LinkedWorktreeWorkspaceTools, verifyLinkedWorktree } from './linked-worktrees.js';
 import { WorktreeLifecycle } from './worktree-lifecycle.js';
 import { GitWorktreeManager } from './worktrees.js';
 import {
+  WORKTREE_BUILD_RECLAIM_INTERVAL_MS,
+  WORKTREE_BUILD_RECLAIM_PERCENT,
   WorktreeRetirementScheduler,
   worktreeRetirementSettings,
 } from './worktree-retirement.js';
@@ -1224,8 +1227,13 @@ async function run(
         }
       : {}),
   };
+  const commandResources = commandResourcesEnabled({
+    optOut: args.includes('--no-command-resources'),
+    enabled: process.env.LIBRECHAT_CODE_COMMAND_RESOURCES,
+  });
   const nativeOptionsForWorkspace = (workspaceId: string): NativeProcessSandboxOptions => ({
     ...nativeOptions,
+    commandResources,
     resources: environments.find(environment => environment.definition.name === workspaceId)?.resources,
   });
   const nativeCommandSandbox =
@@ -1256,6 +1264,7 @@ async function run(
         ? { programmaticLanguages: ['bash'] }
         : {}),
       ...(detachedCommands ? { commandFeatures: ['detached'] } : {}),
+      ...(commandResources && nativeCommandSandbox ? { commandResultFeatures: ['resources'] } : {}),
       commandSandbox:
         nativeCommandSandbox ??
         new RuntimeWorkspaceCommandSandbox({
@@ -1446,6 +1455,10 @@ async function run(
       ? new WorktreeRetirementScheduler({
           activity: linkedWorktreeTools,
           idleMs: worktreeRetirement.idleMs,
+          ...(process.platform === 'linux' && {
+            reclaimAtPercent: WORKTREE_BUILD_RECLAIM_PERCENT,
+            intervalMs: WORKTREE_BUILD_RECLAIM_INTERVAL_MS,
+          }),
           sources: retirementSources.map((root) => ({
             workspaceId: root.id,
             root: root.root,

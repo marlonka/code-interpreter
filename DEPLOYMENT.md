@@ -17,16 +17,16 @@ Production-style local deployment for the LibreChat checkout at
 -   Random internal, Redis, MinIO, egress, JWT, and execution-manifest secrets.
 -   Stateless sessions and bounded CPU, memory, time, output, and concurrency.
 
-Installed upstream release: `v1.29.1` (`2aa5b939fadb842f8c7008e9a6f875fe8e06b831`).
+Installed upstream release: `v1.29.3` (`071f065efa986ff4752dea349bd7d9b45d412ca3`).
 
 The local patch in `service/src/sandbox-egress.ts` enables the narrowly scoped
 gateway channel for ordinary hardened executions. Release v1.10.4 grants the
 file upload route but omits this manifest flag, causing generated artifacts to
-be discarded with `artifact_delivery_failed`. The local patch remains required on v1.29.1.
+be discarded with `artifact_delivery_failed`. The local patch remains required on v1.29.3.
 
 Release v1.10.5 supplies the guest entrypoint default for `SANDBOX_PIPE_ADDON`.
 
-The KVM runner uses the official v1.29.1 image, pinned by commit and digest in
+The KVM runner uses the official v1.29.3 image, pinned by commit and digest in
 `compose.hardened.yml`. Service images retain the local artifact-egress fix.
 The packaged runtimes are Python 3.14.4, Node.js 24.22.1, and Bun 1.4.4.
 Redis is pinned to 7.4.12 on the existing persistent volume.
@@ -68,11 +68,16 @@ contain generated files and queue/session metadata.
 
 ### LibreChat companion images
 
-`compose.librechat.yml` records the compatible MongoDB, Meilisearch, pgvector/PostgreSQL and Nginx images used
+`compose.librechat.yml` records the compatible MongoDB, Meilisearch, RAG, pgvector/PostgreSQL and Nginx images used
 by the sibling LibreChat deployment. Merge it after that installation's local
 override so image digests can be reviewed without committing local credentials.
 Database major versions, application builds, authentication, and networks stay
 in the existing installation configuration.
+
+The RAG image is pinned to its published digest, including the upstream dependency
+security update from commit `dffce7691ea9cc56c7f449ebc272ed3b3d49ff7e`.
+CodeAPI's optional restricted-local native-worker policy remains unused; this
+installation retains its existing KVM isolation and stateless settings.
 
 From this directory, validate the merged configuration with:
 

@@ -93,7 +93,7 @@ services:
 
     sandbox-runner:
         build: !reset null
-        image: ghcr.io/librechat-ai/code-interpreter-sandbox-runner:sha-2aa5b939fadb842f8c7008e9a6f875fe8e06b831@sha256:54e28069e83d9dd16e98832e8c1aa7115b2622210d50dd2e41e4d253ac5981ef
+        image: ghcr.io/librechat-ai/code-interpreter-sandbox-runner:sha-071f065efa986ff4752dea349bd7d9b45d412ca3@sha256:39e7eb923897c9b305d60587ae960ab15b56498d8f159c3dfaf5e9075a9cb2cd
         pull_policy: missing
         container_name: codeapi-sandbox
         ports: !reset []
